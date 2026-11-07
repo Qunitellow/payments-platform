@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import ru.nick.payments.common.EventJson;
 import ru.nick.payments.common.PaymentCheckedEvent;
@@ -20,6 +21,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -36,11 +38,14 @@ import static org.awaitility.Awaitility.await;
                 "spring.datasource.username=test",
                 "spring.datasource.password=test",
                 "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
-                "app.outbox.poll-interval-ms=100"
+                "app.outbox.poll-interval-ms=100",
+                "app.kafka.retry.initial-interval-ms=100",
+                "app.kafka.retry.max-interval-ms=200"
         })
 @EmbeddedKafka(
         partitions = Topics.PARTITIONS,
-        topics = {Topics.PAYMENTS_CREATED, Topics.PAYMENTS_CHECKED, Topics.PAYMENTS_COMPLETED},
+        topics = Topics.PAYMENTS_CHECKED,
+        brokerProperties = "auto.create.topics.enable=false",
         bootstrapServersProperty = "spring.kafka.bootstrap-servers")
 class PaymentKafkaFlowTests {
 
@@ -104,6 +109,20 @@ class PaymentKafkaFlowTests {
                         .isEqualTo(PaymentStatus.APPROVED);
                 assertThat(completedEventsFor(payment)).hasSize(1);
             });
+        }
+    }
+
+    @Test
+    void malformedDecisionGoesToDlt() throws Exception {
+        try (KafkaTestClient dlt = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CHECKED_DLT)) {
+            dlt.send(Topics.PAYMENTS_CHECKED, "acc-3", "{not a json");
+
+            List<ConsumerRecord<String, String>> dead = dlt.awaitByKey("acc-3", 1, Duration.ofSeconds(20));
+
+            assertThat(dead).hasSize(1);
+            assertThat(dead.get(0).value()).isEqualTo("{not a json");
+            assertThat(new String(dead.get(0).headers().lastHeader(KafkaHeaders.DLT_ORIGINAL_TOPIC).value(),
+                    StandardCharsets.UTF_8)).isEqualTo(Topics.PAYMENTS_CHECKED);
         }
     }
 

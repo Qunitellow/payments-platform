@@ -26,3 +26,9 @@ management:
 app:
   outbox:
     poll-interval-ms: 500
+  kafka:
+    retry:
+      # Повторы после первой неудачи, затем сообщение уходит в <топик>.DLT
+      max-retries: 3
+      initial-interval-ms: 500
+      max-interval-ms: 5000

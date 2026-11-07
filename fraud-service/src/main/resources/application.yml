@@ -29,3 +29,10 @@ fraud:
   # Не больше стольких операций с одного счёта за окно
   max-operations-per-window: 5
   window: 60s
+app:
+  kafka:
+    retry:
+      # Повторы после первой неудачи, затем сообщение уходит в <топик>.DLT
+      max-retries: 3
+      initial-interval-ms: 500
+      max-interval-ms: 5000

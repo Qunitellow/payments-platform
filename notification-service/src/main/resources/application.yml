@@ -3,8 +3,30 @@ server:
 spring:
   application:
     name: notification-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/notification
+    username: payments
+    password: payments
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+    producer:
+      acks: all
 management:
   endpoints:
     web:
       exposure:
         include: health,info,prometheus
+app:
+  kafka:
+    retry:
+      # Повторы после первой неудачи, затем сообщение уходит в <топик>.DLT
+      max-retries: 3
+      initial-interval-ms: 500
+      max-interval-ms: 5000

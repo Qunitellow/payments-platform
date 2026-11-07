@@ -19,6 +19,12 @@ public class KafkaTopicsConfig {
         return TopicBuilder.name(Topics.PAYMENTS_CHECKED).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
+    /** DLT для топика, который читает payment-service. */
+    @Bean
+    NewTopic paymentsCheckedDlt() {
+        return TopicBuilder.name(Topics.PAYMENTS_CHECKED_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
     @Bean
     NewTopic paymentsCompleted() {
         return TopicBuilder.name(Topics.PAYMENTS_COMPLETED).partitions(Topics.PARTITIONS).replicas(1).build();

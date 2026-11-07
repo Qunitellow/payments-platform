@@ -19,6 +19,11 @@ public class KafkaTopicsConfig {
     }
 
     @Bean
+    NewTopic paymentsCreatedDlt() {
+        return TopicBuilder.name(Topics.PAYMENTS_CREATED_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    @Bean
     NewTopic paymentsChecked() {
         return TopicBuilder.name(Topics.PAYMENTS_CHECKED).partitions(Topics.PARTITIONS).replicas(1).build();
     }
