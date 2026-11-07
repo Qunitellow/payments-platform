@@ -3,14 +3,15 @@
 Учебная платёжная платформа с антифродом. Цель: портфолио-проект для собеседований на Java-разработчика (Middle+/Senior, Москва). Общаться с владельцем проекта по-русски. Полная архитектура: `docs/architecture.md`.
 
 ## Стек
-Java 21 (Temurin), Spring Boot 4.0.1, Maven (есть `mvnw`), PostgreSQL 17, Liquibase, Kafka 4.x (KRaft, образ apache/kafka), Redis, Testcontainers, JUnit 5, AssertJ, Awaitility. Окружение: Windows 10, PowerShell, Docker Desktop (WSL2).
+Java 21 (Temurin), Spring Boot 4.0.1, Spring Cloud 2025.1.4 (Gateway, WebFlux), Maven (есть `mvnw`), PostgreSQL 17, Liquibase, Kafka 4.x (KRaft, образ apache/kafka), Redis, Micrometer + Prometheus/Grafana, OpenTelemetry + Jaeger, Testcontainers, JUnit 5, AssertJ, Awaitility, k6, kind. Окружение: Windows 10, PowerShell, Docker Desktop (WSL2).
 
 ## Модули
 common (имена топиков, статусы), api-gateway :8080, payment-service :8081, fraud-service :8082, notification-service :8083, e2e-tests (сквозные тесты: все сервисы в контейнерах из deploy/docker/Dockerfile, клиент только через шлюз).
 
 ## Команды
 - Инфраструктура: `docker compose -f deploy/compose/docker-compose.yml up -d`
-- Сборка и тесты: `mvn -B verify` (интеграционные тесты используют Testcontainers, Docker должен быть запущен)
+- Сборка и тесты: `mvn -B verify` (интеграционные и сквозные тесты используют Testcontainers, Docker должен быть запущен; около 2 минут)
+- Стенд в Kubernetes: `pwsh deploy/kind/up.ps1` (шлюз :18080), удаление `pwsh deploy/kind/down.ps1`; нагрузка `k6 run deploy/load/payments.js`
 
 ## Состояние
 - Этап 0 (каркас): готов, сборка зелёная.

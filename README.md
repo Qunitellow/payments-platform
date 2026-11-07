@@ -1,6 +1,6 @@
 # payments-platform
 
-Учебная платёжная платформа с антифродом на Java 21 и Spring Boot 4. Платёж принимается синхронно и не теряется (transactional outbox), проверяется антифродом асинхронно через Kafka, а итог доходит до уведомления. Повторная доставка ничего не дублирует, сбои потребителей повторяются и уходят в DLT, всё видно в метриках. Стенд разворачивается в Kubernetes (kind) одной командой и проверен нагрузкой k6.
+Учебная платёжная платформа с антифродом на Java 21 и Spring Boot 4. Платёж принимается синхронно и не теряется (transactional outbox), проверяется антифродом асинхронно через Kafka, а итог доходит до уведомления. Пользователь платит только со своих счетов и видит только свои платежи. Повторная доставка ничего не дублирует, сбои потребителей повторяются и уходят в DLT, всё видно в метриках, алертах и трейсах. Стенд разворачивается в Kubernetes (kind) одной командой, проверен нагрузкой k6 и сквозными тестами всей платформы.
 
 Архитектура и план этапов: [docs/architecture.md](docs/architecture.md).
 
@@ -8,12 +8,12 @@
 
 ```mermaid
 flowchart LR
-    client([Клиент]) -->|"JWT, POST /payments<br/>Idempotency-Key"| gw[api-gateway<br/>:8080]
+    client([Клиент]) -->|"JWT, POST /accounts, POST /payments<br/>Idempotency-Key"| gw[api-gateway<br/>:8080]
     gw <-->|"лимиты<br/>token bucket"| redis[(Redis)]
-    gw --> pay[payment-service<br/>:8081]
-    gw --> notif[notification-service<br/>:8083]
+    gw -->|"X-User-Id"| pay[payment-service<br/>:8081]
+    gw -->|"X-User-Id"| notif[notification-service<br/>:8083]
 
-    pay -->|"платёж + событие<br/>одна транзакция"| paydb[(PostgreSQL<br/>payments, outbox_events)]
+    pay -->|"платёж + событие<br/>одна транзакция"| paydb[(PostgreSQL<br/>accounts, payments, outbox_events)]
     paydb -.->|"публикатор outbox"| created[[payments.created]]
     created --> fraud[fraud-service<br/>:8082]
     fraud --> frauddb[(PostgreSQL<br/>fraud_decisions)]
@@ -28,14 +28,14 @@ flowchart LR
     notif -. "после повторов" .-> dlt
 ```
 
-1. `POST /payments` через шлюз: шлюз проверяет JWT и лимит запросов пользователя.
-2. payment-service в одной транзакции сохраняет платёж (`PENDING`) и событие в outbox. Повтор с тем же `Idempotency-Key` возвращает тот же платёж.
-3. Публикатор отправляет события outbox в `payments.created`.
+1. Клиент открывает счёт (`POST /accounts`) и платит (`POST /payments`) через шлюз. Шлюз проверяет JWT и лимит запросов пользователя и передаёт пользователя сервисам в `X-User-Id`.
+2. payment-service проверяет, что счёт принадлежит пользователю, и в одной транзакции сохраняет платёж (`PENDING`) и событие в outbox. Повтор с тем же `Idempotency-Key` возвращает тот же платёж.
+3. Публикатор сразу после коммита отправляет событие outbox в `payments.created`.
 4. fraud-service применяет правила (`VELOCITY`, `NEW_ACCOUNT_LIMIT`) и публикует решение в `payments.checked`.
 5. payment-service ставит `APPROVED` или `REJECTED` и через outbox публикует `payments.completed`.
 6. notification-service отправляет (имитирует) уведомление и пишет его в журнал.
 
-Ключ партиции во всех топиках `accountId`: события одного счёта обрабатываются по порядку.
+Ключ партиции во всех топиках `accountId`: события одного счёта обрабатываются по порядку. Весь путь платежа виден одним трейсом в Jaeger (см. «Трейсинг»).
 
 ## Быстрый старт в Kubernetes (kind)
 
@@ -52,7 +52,7 @@ k6 run deploy/load/payments.js
 pwsh deploy/kind/down.ps1
 ```
 
-В кластере работают PostgreSQL, Kafka (KRaft), Redis и четыре сервиса с readiness/liveness-пробами и лимитами памяти. Prometheus и Grafana в кластер не входят, они есть в compose.
+В кластере работают PostgreSQL, Kafka (KRaft), Redis и четыре сервиса с readiness/liveness-пробами и лимитами памяти, payment-service в двух репликах. Prometheus, Grafana и Jaeger в кластер не входят, они есть в compose.
 
 ## Локальная разработка (compose)
 
@@ -61,7 +61,7 @@ docker compose -f deploy/compose/docker-compose.yml up -d
 mvn -B verify
 ```
 
-Compose поднимает PostgreSQL 17 (базы payment, fraud, notification), Kafka в режиме KRaft, Redis, Prometheus и Grafana. Сервисы запускаются на хосте (IntelliJ или `java -jar`), Prometheus ходит к ним через `host.docker.internal`. Интеграционные тесты используют Testcontainers, Docker должен быть запущен.
+Compose поднимает PostgreSQL 17 (базы payment, fraud, notification), Kafka в режиме KRaft, Redis, Prometheus, Grafana и Jaeger. Сервисы запускаются на хосте (IntelliJ или `java -jar`), Prometheus ходит к ним через `host.docker.internal`, спаны сервисы отправляют в Jaeger на `localhost:4318`. Интеграционные тесты используют Testcontainers, Docker должен быть запущен.
 
 ## Тесты
 
@@ -126,7 +126,7 @@ Invoke-RestMethod http://localhost:8080/notifications/$($p.id) -Headers $auth
 
 ## Трейсинг
 
-Каждый платёж прослеживается одним трейсом через все сервисы: Micrometer Tracing с OpenTelemetry (`spring-boot-starter-opentelemetry`), экспорт по OTLP в Jaeger из compose. Контекст передаётся в заголовке W3C `traceparent`: по HTTP через шлюз и в заголовках сообщений Kafka (observation у `KafkaTemplate` и слушателей). В логах рядом с каждой строкой стоят traceId и spanId.
+Каждый платёж прослеживается одним трейсом через все сервисы: Micrometer Tracing с OpenTelemetry (`spring-boot-starter-opentelemetry`), экспорт по OTLP в Jaeger из compose. Контекст передаётся в заголовке W3C `traceparent`: по HTTP через шлюз и в заголовках сообщений Kafka (observation у `KafkaTemplate` и слушателей). В строках лога, записанных при обработке запроса или сообщения, стоят traceId и spanId (`[traceId-spanId]`): по ним из лога находится трейс в Jaeger.
 
 Пример трейса одного платежа из Jaeger (16 спанов):
 
@@ -145,7 +145,7 @@ notification-service payments.completed process         уведомление
 
 ## Нагрузка
 
-Сценарий `deploy/load/payments.js`: k6 создаёт платежи с постоянной частотой и опрашивает каждый раз в 200 мс, пока антифрод не примет решение. Меряются задержка приёма (`POST /payments`) и сквозное время до решения (outbox → Kafka → fraud-service → Kafka → payment-service). Каждый 20-й платёж крупный и отклоняется правилом `NEW_ACCOUNT_LIMIT`. Токены k6 подписывает сам, у каждого виртуального пользователя свой, поэтому лимит шлюза не мешает.
+Сценарий `deploy/load/payments.js`: k6 с постоянной частотой открывает счёт и платит с него (платить можно только со своего счёта), затем опрашивает платёж раз в 200 мс, пока антифрод не примет решение. Меряются задержка приёма (`POST /payments`) и сквозное время до решения (outbox → Kafka → fraud-service → Kafka → payment-service). Каждый 20-й платёж крупный и отклоняется правилом `NEW_ACCOUNT_LIMIT`. Токены k6 подписывает сам, у каждого виртуального пользователя свой, поэтому лимит шлюза не мешает.
 
 Стенд: kind на ноутбуке, Docker Desktop с 4 vCPU и 8 ГБ, k6 на том же хосте. Один экземпляр каждого сервиса (сейчас в манифесте две реплики payment-service, см. ниже), 3 партиции на топик. Каждый прогон длится 60 с.
 
@@ -195,7 +195,7 @@ JFR заодно показал, что в контейнере с лимито�
 - **Лимит запросов на шлюзе: token bucket в Redis на пользователя** (claim `sub`): 10 запросов в секунду, запас 20. Счётчики в Redis общие, поэтому лимит работает и при нескольких экземплярах шлюза. Если Redis недоступен, `RedisRateLimiter` пропускает запросы: шлюз не падает вместе с Redis, но на это время лимита нет.
 - **Шлюз на WebFlux-версии Spring Cloud Gateway.** Только она поддерживает `RedisRateLimiter`. Spring Cloud 2025.1.4 собран под Boot 4.0.9, проект на Boot 4.0.1. Разница в патч-версиях, тесты проходят.
 - **Образы на JDK, а не JRE.** В образе есть `jcmd`, поэтому JFR снимается прямо в поде. Цена: образ около 0,9 ГБ. В продакшене берут JRE или distroless, а диагностику делают через `kubectl debug`.
-- **Kubernetes-стенд учебный:** по одному экземпляру всего, Kafka без постоянного хранилища, секреты в `kustomization.yaml` (в реальном кластере их кладут через External Secrets или Vault). Лимит CPU не ставится, чтобы троттлинг не тормозил старт JVM, память ограничена 512 МБ, куча считается от лимита (`MaxRAMPercentage=75`). `initContainer` ждёт базу и Kafka, иначе сервис падает на старте и уходит в CrashLoopBackOff с растущими паузами.
+- **Kubernetes-стенд учебный:** по одному экземпляру всего, кроме двух реплик payment-service, Kafka без постоянного хранилища, секреты в `kustomization.yaml` (в реальном кластере их кладут через External Secrets или Vault). Лимит CPU не ставится, чтобы троттлинг не тормозил старт JVM, память ограничена 512 МБ, куча считается от лимита (`MaxRAMPercentage=75`). `initContainer` ждёт базу и Kafka, иначе сервис падает на старте и уходит в CrashLoopBackOff с растущими паузами.
 - **Образы загружаются в kind архивом под архитектуру узла** (`docker save --platform` + `kind load image-archive`). Обычный `kind load docker-image` падает на многоплатформенных образах в хранилище containerd Docker Desktop. Заодно узлу не нужен доступ к Docker Hub, а прокси хоста на `127.0.0.1` в узел не передаётся.
 - **Несколько экземпляров публикатора не гарантируют строгий порядок событий одного счёта между пачками.** `FOR UPDATE SKIP LOCKED` отдаёт экземплярам разные строки, и пачка одного может уйти раньше пачки другого. Здесь это допустимо: события одного платежа разнесены во времени решением антифрода, а правило VELOCITY считает операции по времени в БД. Если нужен строгий порядок по ключу, outbox читают по партициям или заменяют публикатор на CDC (Debezium), который читает журнал БД по порядку.
 - **Очистка outbox без распределённой блокировки.** Удаление идемпотентно, несколько экземпляров могут чистить одновременно. ShedLock понадобился бы, если бы задача была дорогой или неидемпотентной.
