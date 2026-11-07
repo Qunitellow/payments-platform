@@ -5,7 +5,7 @@
 
 ## Статус
 
-Этап 0: каркас. Модули собираются, инфраструктура поднимается через compose. Бизнес-логики пока нет.
+Этап 1: payment-service — REST `POST /payments` с `Idempotency-Key`, Liquibase, PostgreSQL, интеграционные тесты на Testcontainers (нужен запущенный Docker).
 
 ## Запуск инфраструктуры
 
