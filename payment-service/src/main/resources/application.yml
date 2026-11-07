@@ -7,6 +7,13 @@ spring:
     url: jdbc:postgresql://localhost:5432/payment
     username: payments
     password: payments
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: payment-service
+      auto-offset-reset: earliest
+    producer:
+      acks: all
   jpa:
     hibernate:
       ddl-auto: validate
@@ -16,3 +23,6 @@ management:
     web:
       exposure:
         include: health,info,prometheus
+app:
+  outbox:
+    poll-interval-ms: 500

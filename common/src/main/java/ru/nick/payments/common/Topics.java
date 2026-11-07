@@ -6,6 +6,9 @@ public final class Topics {
     public static final String PAYMENTS_CHECKED = "payments.checked";
     public static final String PAYMENTS_COMPLETED = "payments.completed";
 
+    /** Число партиций у всех топиков. Топики объявляет каждый сервис, который их использует, поэтому значение общее. */
+    public static final int PARTITIONS = 3;
+
     private Topics() {
     }
 }

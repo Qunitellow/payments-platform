@@ -14,9 +14,10 @@ common (имена топиков, статусы), api-gateway :8080, payment-s
 
 ## Состояние
 - Этап 0 (каркас): готов, сборка зелёная.
-- Этап 1 (payment-service: REST, Liquibase, идемпотентность по `Idempotency-Key`, тесты): код написан, но не проверен. Первым делом запустить `mvn -B verify` и исправить ошибки. Зависимости Spring Boot 4 и Testcontainers 2 (`testcontainers-junit-jupiter`, `testcontainers-postgresql`) подобраны без проверки.
-- Старый файл-заглушка `payment-service/src/test/java/ru/nick/payments/payment/PaymentServiceApplicationTests.java` нужно удалить, если он ещё есть.
-- Дальше по плану: этап 2 (outbox + Kafka, fraud-service), этапы 3–5.
+- Этап 1 (payment-service: REST, Liquibase, идемпотентность по `Idempotency-Key`): готов, проверен, закоммичен.
+- Этап 2 (outbox, Kafka, fraud-service): готов. `mvn -B verify` зелёный (21 тест), поток проверен вручную на compose: одобрение, отказ по `NEW_ACCOUNT_LIMIT` и `VELOCITY`.
+- Следующий: этап 3 (`notification-service`, dead-letter топики, повторные попытки), затем этапы 4–5.
+- Топики создают сами сервисы через `NewTopic` (`Topics.PARTITIONS`), автосоздание на брокере выключено. Новый сервис, который читает или пишет топик, тоже должен его объявить.
 
 ## Правила
 - Один этап за раз, после каждого зелёного этапа предлагать коммит.

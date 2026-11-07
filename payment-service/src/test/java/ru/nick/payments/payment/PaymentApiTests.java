@@ -5,7 +5,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.nick.payments.common.Topics;
 import ru.nick.payments.payment.domain.PaymentRepository;
+import ru.nick.payments.payment.outbox.OutboxEvent;
+import ru.nick.payments.payment.outbox.OutboxEventRepository;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -28,7 +31,11 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "spring.datasource.url=jdbc:tc:postgresql:17:///payment",
                 "spring.datasource.username=test",
                 "spring.datasource.password=test",
-                "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver"
+                "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+                // Эти тесты проверяют только REST и БД, Kafka здесь не нужна
+                "app.outbox.publisher.enabled=false",
+                "spring.kafka.listener.auto-startup=false",
+                "spring.kafka.admin.auto-create=false"
         })
 class PaymentApiTests {
 
@@ -41,10 +48,14 @@ class PaymentApiTests {
     @Autowired
     PaymentRepository repository;
 
+    @Autowired
+    OutboxEventRepository outbox;
+
     final HttpClient http = HttpClient.newHttpClient();
 
     @BeforeEach
     void clean() {
+        outbox.deleteAll();
         repository.deleteAll();
     }
 
@@ -68,6 +79,7 @@ class PaymentApiTests {
         assertThat(second.statusCode()).isEqualTo(200);
         assertThat(idOf(second.body())).isEqualTo(idOf(first.body()));
         assertThat(repository.count()).isEqualTo(1);
+        assertThat(outbox.count()).isEqualTo(1);
     }
 
     @Test
@@ -80,6 +92,19 @@ class PaymentApiTests {
 
         assertThat(r.statusCode()).isEqualTo(409);
         assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void writesOutboxEventInSamePaymentTransaction() throws Exception {
+        HttpResponse<String> r = post(UUID.randomUUID().toString(), BODY);
+
+        assertThat(r.statusCode()).isEqualTo(201);
+        List<OutboxEvent> events = outbox.findAll();
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).getTopic()).isEqualTo(Topics.PAYMENTS_CREATED);
+        assertThat(events.get(0).getMessageKey()).isEqualTo("acc-1");
+        assertThat(events.get(0).getPayload()).contains(idOf(r.body()));
+        assertThat(events.get(0).getPublishedAt()).isNull();
     }
 
     @Test
@@ -118,6 +143,7 @@ class PaymentApiTests {
             assertThat(statuses).filteredOn(s -> s == 201).hasSize(1);
             assertThat(statuses).filteredOn(s -> s == 200).hasSize(threads - 1);
             assertThat(repository.count()).isEqualTo(1);
+            assertThat(outbox.count()).isEqualTo(1);
         } finally {
             pool.shutdownNow();
         }

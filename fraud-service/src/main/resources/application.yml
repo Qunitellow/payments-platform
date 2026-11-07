@@ -3,8 +3,29 @@ server:
 spring:
   application:
     name: fraud-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/fraud
+    username: payments
+    password: payments
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: fraud-service
+      auto-offset-reset: earliest
+    producer:
+      acks: all
 management:
   endpoints:
     web:
       exposure:
         include: health,info,prometheus
+fraud:
+  # Порог суммы для счёта, по которому ещё не было операций
+  new-account-max-amount: 500000
+  # Не больше стольких операций с одного счёта за окно
+  max-operations-per-window: 5
+  window: 60s

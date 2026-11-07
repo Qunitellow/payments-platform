@@ -1,0 +1,136 @@
+package ru.nick.payments.payment;
+
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.kafka.test.context.EmbeddedKafka;
+import ru.nick.payments.common.EventJson;
+import ru.nick.payments.common.PaymentCheckedEvent;
+import ru.nick.payments.common.PaymentStatus;
+import ru.nick.payments.common.Topics;
+import ru.nick.payments.payment.domain.Payment;
+import ru.nick.payments.payment.domain.PaymentRepository;
+import ru.nick.payments.payment.outbox.OutboxEvent;
+import ru.nick.payments.payment.outbox.OutboxEventRepository;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+/** Работа с Kafka: встроенный брокер (KRaft) и реальный PostgreSQL в Testcontainers. */
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+                "spring.datasource.url=jdbc:tc:postgresql:17:///payment",
+                "spring.datasource.username=test",
+                "spring.datasource.password=test",
+                "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+                "app.outbox.poll-interval-ms=100"
+        })
+@EmbeddedKafka(
+        partitions = Topics.PARTITIONS,
+        topics = {Topics.PAYMENTS_CREATED, Topics.PAYMENTS_CHECKED, Topics.PAYMENTS_COMPLETED},
+        bootstrapServersProperty = "spring.kafka.bootstrap-servers")
+class PaymentKafkaFlowTests {
+
+    @Value("${local.server.port}")
+    int port;
+
+    @Value("${spring.kafka.bootstrap-servers}")
+    String bootstrapServers;
+
+    @Autowired
+    PaymentRepository payments;
+
+    @Autowired
+    OutboxEventRepository outbox;
+
+    final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeEach
+    void clean() {
+        outbox.deleteAll();
+        payments.deleteAll();
+    }
+
+    @Test
+    void publishesPaymentCreatedToKafkaThroughOutbox() throws Exception {
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CREATED)) {
+            HttpResponse<String> response = createPayment("acc-1");
+            assertThat(response.statusCode()).isEqualTo(201);
+            Payment payment = paymentOf("acc-1");
+
+            List<ConsumerRecord<String, String>> records = kafka.awaitByKey("acc-1", 1, Duration.ofSeconds(20));
+
+            assertThat(records).hasSize(1);
+            assertThat(records.get(0).value()).contains(payment.getId().toString());
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                    assertThat(outbox.findAll()).allSatisfy(e -> assertThat(e.getPublishedAt()).isNotNull()));
+        }
+    }
+
+    @Test
+    void appliesFraudDecisionOnceAndPublishesCompleted() throws Exception {
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_COMPLETED)) {
+            createPayment("acc-2");
+            Payment payment = paymentOf("acc-2");
+
+            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.APPROVED));
+
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
+                    assertThat(payments.findById(payment.getId()).orElseThrow().getStatus())
+                            .isEqualTo(PaymentStatus.APPROVED));
+            List<ConsumerRecord<String, String>> completed = kafka.awaitByKey("acc-2", 1, Duration.ofSeconds(20));
+            assertThat(completed).hasSize(1);
+            assertThat(completed.get(0).value()).contains(payment.getId().toString()).contains("APPROVED");
+
+            // Повторная доставка и противоречивое решение не должны ничего менять
+            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.APPROVED));
+            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.REJECTED));
+
+            await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
+                assertThat(payments.findById(payment.getId()).orElseThrow().getStatus())
+                        .isEqualTo(PaymentStatus.APPROVED);
+                assertThat(completedEventsFor(payment)).hasSize(1);
+            });
+        }
+    }
+
+    private List<OutboxEvent> completedEventsFor(Payment payment) {
+        return outbox.findAll().stream()
+                .filter(e -> e.getTopic().equals(Topics.PAYMENTS_COMPLETED))
+                .filter(e -> e.getPayload().contains(payment.getId().toString()))
+                .toList();
+    }
+
+    private Payment paymentOf(String accountId) {
+        return payments.findAll().stream()
+                .filter(p -> p.getAccountId().equals(accountId))
+                .findFirst().orElseThrow();
+    }
+
+    private static String checked(Payment payment, PaymentStatus decision) {
+        return EventJson.write(new PaymentCheckedEvent(UUID.randomUUID(), payment.getId(),
+                payment.getAccountId(), decision, "test", Instant.now()));
+    }
+
+    private HttpResponse<String> createPayment(String accountId) throws Exception {
+        String body = "{\"accountId\":\"" + accountId + "\",\"amount\":10.00,\"currency\":\"RUB\"}";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/payments"))
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+}

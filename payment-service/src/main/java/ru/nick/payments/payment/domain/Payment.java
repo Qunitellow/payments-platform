@@ -10,6 +10,7 @@ import ru.nick.payments.common.PaymentStatus;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -56,8 +57,18 @@ public class Payment {
         this.amount = amount;
         this.currency = currency;
         this.status = PaymentStatus.PENDING;
-        this.createdAt = Instant.now();
+        this.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         this.updatedAt = this.createdAt;
+    }
+
+    /** Применяет решение антифрода. Возвращает false, если платёж уже не в PENDING (повторная доставка). */
+    public boolean complete(PaymentStatus result) {
+        if (status != PaymentStatus.PENDING) {
+            return false;
+        }
+        this.status = result;
+        this.updatedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        return true;
     }
 
     public UUID getId() { return id; }
