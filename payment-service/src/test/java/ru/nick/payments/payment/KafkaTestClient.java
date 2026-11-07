@@ -54,6 +54,32 @@ final class KafkaTestClient implements AutoCloseable {
         return found;
     }
 
+    /**
+     * Собирает сообщения с ключом на заданный префикс: ждёт, пока их станет count, и затем ещё
+     * settle, чтобы поймать возможные дубли.
+     */
+    List<ConsumerRecord<String, String>> collectByKeyPrefix(String prefix, int count, Duration timeout,
+                                                            Duration settle) {
+        List<ConsumerRecord<String, String>> found = new ArrayList<>();
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (found.size() < count && System.nanoTime() < deadline) {
+            pollInto(found, prefix);
+        }
+        long settleUntil = System.nanoTime() + settle.toNanos();
+        while (System.nanoTime() < settleUntil) {
+            pollInto(found, prefix);
+        }
+        return found;
+    }
+
+    private void pollInto(List<ConsumerRecord<String, String>> found, String prefix) {
+        for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(200))) {
+            if (record.key() != null && record.key().startsWith(prefix)) {
+                found.add(record);
+            }
+        }
+    }
+
     @Override
     public void close() {
         producer.close(Duration.ofSeconds(2));

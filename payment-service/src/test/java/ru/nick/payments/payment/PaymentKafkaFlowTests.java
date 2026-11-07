@@ -61,6 +61,11 @@ class PaymentKafkaFlowTests {
     @Autowired
     OutboxEventRepository outbox;
 
+    // Уникальные счета на запуск: в общей тестовой базе могут остаться события других тестов
+    static final String ACC_1 = "acc-" + UUID.randomUUID();
+    static final String ACC_2 = "acc-" + UUID.randomUUID();
+    static final String ACC_3 = "acc-" + UUID.randomUUID();
+
     final HttpClient http = HttpClient.newHttpClient();
 
     @BeforeEach
@@ -72,11 +77,11 @@ class PaymentKafkaFlowTests {
     @Test
     void publishesPaymentCreatedToKafkaThroughOutbox() throws Exception {
         try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CREATED)) {
-            HttpResponse<String> response = createPayment("acc-1");
+            HttpResponse<String> response = createPayment(ACC_1);
             assertThat(response.statusCode()).isEqualTo(201);
-            Payment payment = paymentOf("acc-1");
+            Payment payment = paymentOf(ACC_1);
 
-            List<ConsumerRecord<String, String>> records = kafka.awaitByKey("acc-1", 1, Duration.ofSeconds(20));
+            List<ConsumerRecord<String, String>> records = kafka.awaitByKey(ACC_1, 1, Duration.ofSeconds(20));
 
             assertThat(records).hasSize(1);
             assertThat(records.get(0).value()).contains(payment.getId().toString());
@@ -88,21 +93,21 @@ class PaymentKafkaFlowTests {
     @Test
     void appliesFraudDecisionOnceAndPublishesCompleted() throws Exception {
         try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_COMPLETED)) {
-            createPayment("acc-2");
-            Payment payment = paymentOf("acc-2");
+            createPayment(ACC_2);
+            Payment payment = paymentOf(ACC_2);
 
-            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.APPROVED));
+            kafka.send(Topics.PAYMENTS_CHECKED, ACC_2, checked(payment, PaymentStatus.APPROVED));
 
             await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
                     assertThat(payments.findById(payment.getId()).orElseThrow().getStatus())
                             .isEqualTo(PaymentStatus.APPROVED));
-            List<ConsumerRecord<String, String>> completed = kafka.awaitByKey("acc-2", 1, Duration.ofSeconds(20));
+            List<ConsumerRecord<String, String>> completed = kafka.awaitByKey(ACC_2, 1, Duration.ofSeconds(20));
             assertThat(completed).hasSize(1);
             assertThat(completed.get(0).value()).contains(payment.getId().toString()).contains("APPROVED");
 
             // Повторная доставка и противоречивое решение не должны ничего менять
-            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.APPROVED));
-            kafka.send(Topics.PAYMENTS_CHECKED, "acc-2", checked(payment, PaymentStatus.REJECTED));
+            kafka.send(Topics.PAYMENTS_CHECKED, ACC_2, checked(payment, PaymentStatus.APPROVED));
+            kafka.send(Topics.PAYMENTS_CHECKED, ACC_2, checked(payment, PaymentStatus.REJECTED));
 
             await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
                 assertThat(payments.findById(payment.getId()).orElseThrow().getStatus())
@@ -115,9 +120,9 @@ class PaymentKafkaFlowTests {
     @Test
     void malformedDecisionGoesToDlt() throws Exception {
         try (KafkaTestClient dlt = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CHECKED_DLT)) {
-            dlt.send(Topics.PAYMENTS_CHECKED, "acc-3", "{not a json");
+            dlt.send(Topics.PAYMENTS_CHECKED, ACC_3, "{not a json");
 
-            List<ConsumerRecord<String, String>> dead = dlt.awaitByKey("acc-3", 1, Duration.ofSeconds(20));
+            List<ConsumerRecord<String, String>> dead = dlt.awaitByKey(ACC_3, 1, Duration.ofSeconds(20));
 
             assertThat(dead).hasSize(1);
             assertThat(dead.get(0).value()).isEqualTo("{not a json");

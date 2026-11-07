@@ -13,7 +13,9 @@ kind: Deployment
 metadata:
   name: payment-service
 spec:
-  replicas: 1
+  # Две реплики: публикаторы outbox делят таблицу через FOR UPDATE SKIP LOCKED, потребители
+  # payments.checked делят партиции в одной consumer group
+  replicas: 2
   selector:
     matchLabels:
       app: payment-service

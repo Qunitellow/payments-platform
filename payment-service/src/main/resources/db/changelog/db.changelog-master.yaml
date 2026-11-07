@@ -3,3 +3,5 @@ databaseChangeLog:
       file: db/changelog/001-create-payments.yaml
   - include:
       file: db/changelog/002-create-outbox.yaml
+  - include:
+      file: db/changelog/003-outbox-indexes.yaml

@@ -1,5 +1,6 @@
 package ru.nick.payments.payment.outbox;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import ru.nick.payments.common.EventJson;
 
@@ -7,13 +8,20 @@ import ru.nick.payments.common.EventJson;
 @Service
 public class OutboxService {
 
-    private final OutboxEventRepository repository;
+    /** Сигнал публикатору: в outbox появилось событие. Обрабатывается только после коммита транзакции. */
+    public record EventEnqueued() {
+    }
 
-    public OutboxService(OutboxEventRepository repository) {
+    private final OutboxEventRepository repository;
+    private final ApplicationEventPublisher events;
+
+    public OutboxService(OutboxEventRepository repository, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
 
     public void enqueue(String topic, String key, Object event) {
         repository.save(new OutboxEvent(topic, key, EventJson.write(event)));
+        events.publishEvent(new EventEnqueued());
     }
 }

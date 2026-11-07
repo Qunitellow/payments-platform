@@ -4,16 +4,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Периодически отправляет события из outbox в Kafka.
@@ -26,6 +31,11 @@ import java.util.concurrent.TimeoutException;
  * в 60 событий в секунду (нагрузочный тест, этап 5). Порядок в партиции сохраняется: при acks=all
  * продюсер по умолчанию идемпотентный и не переставляет сообщения даже при повторах.
  * Если пачка была полной, следующая берётся сразу, без паузы.
+ * <p>
+ * Несколько экземпляров сервиса публикуют параллельно: {@code FOR UPDATE SKIP LOCKED} отдаёт каждому
+ * свои строки, событие уходит один раз. Цена: строгий порядок событий одного счёта между пачками
+ * разных экземпляров не гарантирован. Здесь это допустимо: события одного платежа (created и completed)
+ * разнесены во времени решением антифрода, а правило VELOCITY считает операции по времени в БД.
  */
 @Component
 @ConditionalOnProperty(name = "app.outbox.publisher.enabled", havingValue = "true", matchIfMissing = true)
@@ -38,15 +48,36 @@ public class OutboxPublisher {
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafka;
     private final TransactionTemplate tx;
+    private final TaskScheduler scheduler;
+    private final AtomicBoolean wakeUpScheduled = new AtomicBoolean();
 
     public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka,
-                           PlatformTransactionManager txManager) {
+                           PlatformTransactionManager txManager, TaskScheduler scheduler) {
         this.repository = repository;
         this.kafka = kafka;
         this.tx = new TransactionTemplate(txManager);
+        this.scheduler = scheduler;
     }
 
-    @Scheduled(fixedDelayString = "${app.outbox.poll-interval-ms:500}")
+    /**
+     * Будит публикатор сразу после коммита транзакции с новым событием, не дожидаясь опроса.
+     * До коммита будить нельзя: строка ещё не видна другим транзакциям. Запуск идёт на том же
+     * однопоточном планировщике, что и опрос, поэтому внутри экземпляра публикатор не работает
+     * параллельно сам с собой. Флаг склеивает пробуждения: пока запуск стоит в очереди, новый не ставится.
+     * Сбрасывается флаг в начале запуска, поэтому событие, закоммиченное во время работы, вызовет ещё один.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    void onEventEnqueued(OutboxService.EventEnqueued signal) {
+        if (wakeUpScheduled.compareAndSet(false, true)) {
+            scheduler.schedule(() -> {
+                wakeUpScheduled.set(false);
+                publishPending();
+            }, Instant.now());
+        }
+    }
+
+    /** Опрос по расписанию страхует пробуждение: например, если сервис упал между коммитом и отправкой. */
+    @Scheduled(fixedDelayString = "${app.outbox.poll-interval-ms:1000}")
     public void publishPending() {
         try {
             Integer published;

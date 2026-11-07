@@ -32,7 +32,12 @@ management:
         http.server.requests: true
 app:
   outbox:
-    poll-interval-ms: 500
+    # Публикатор просыпается сразу после коммита события; опрос только страхует
+    poll-interval-ms: 1000
+    cleanup:
+      # Отправленные события хранятся сутки для разбора инцидентов, потом удаляются
+      retention: 24h
+      interval-ms: 60000
   kafka:
     retry:
       # Повторы после первой неудачи, затем сообщение уходит в <топик>.DLT

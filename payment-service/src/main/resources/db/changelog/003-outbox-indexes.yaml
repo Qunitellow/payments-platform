@@ -1,0 +1,31 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-outbox-indexes
+      author: nick
+      comment: >
+        Частичные индексы вместо индекса по всей таблице. Публикатор ищет только неотправленные
+        события, очистка только отправленные: каждый индекс покрывает свою часть таблицы,
+        и выборка публикатора не замедляется, сколько бы отправленных строк ни накопилось.
+      changes:
+        - dropIndex:
+            tableName: outbox_events
+            indexName: idx_outbox_unpublished
+        - sql:
+            sql: >
+              CREATE INDEX idx_outbox_unpublished ON outbox_events (created_at, id)
+              WHERE published_at IS NULL
+        - sql:
+            sql: >
+              CREATE INDEX idx_outbox_published_at ON outbox_events (published_at)
+              WHERE published_at IS NOT NULL
+      rollback:
+        - sql:
+            sql: DROP INDEX idx_outbox_published_at
+        - sql:
+            sql: DROP INDEX idx_outbox_unpublished
+        - createIndex:
+            tableName: outbox_events
+            indexName: idx_outbox_unpublished
+            columns:
+              - column:
+                  name: created_at
