@@ -29,7 +29,7 @@ public class RoutesConfig {
                         @Value("${app.routes.notification-uri}") String notificationUri) {
         PrincipalNameKeyResolver byUser = new PrincipalNameKeyResolver();
         return builder.routes()
-                .route("payment-service", r -> r.path("/payments/**")
+                .route("payment-service", r -> r.path("/payments/**", "/accounts/**")
                         .filters(f -> f.requestRateLimiter(c -> c.setRateLimiter(limiter).setKeyResolver(byUser)))
                         .uri(paymentUri))
                 .route("notification-service", r -> r.path("/notifications/**")

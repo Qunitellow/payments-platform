@@ -29,6 +29,10 @@ public class Payment {
     @Column(name = "account_id", nullable = false, updatable = false)
     private String accountId;
 
+    /** Владелец счёта на момент платежа. Пусто у платежей, созданных до появления счетов. */
+    @Column(name = "owner_id", updatable = false)
+    private String ownerId;
+
     @Column(nullable = false, updatable = false, precision = 19, scale = 2)
     private BigDecimal amount;
 
@@ -48,11 +52,12 @@ public class Payment {
     protected Payment() {
     }
 
-    public Payment(String idempotencyKey, String requestFingerprint, String accountId,
+    public Payment(String idempotencyKey, String requestFingerprint, String ownerId, String accountId,
                    BigDecimal amount, String currency) {
         this.id = UUID.randomUUID();
         this.idempotencyKey = idempotencyKey;
         this.requestFingerprint = requestFingerprint;
+        this.ownerId = ownerId;
         this.accountId = accountId;
         this.amount = amount;
         this.currency = currency;
@@ -75,6 +80,7 @@ public class Payment {
     public String getIdempotencyKey() { return idempotencyKey; }
     public String getRequestFingerprint() { return requestFingerprint; }
     public String getAccountId() { return accountId; }
+    public String getOwnerId() { return ownerId; }
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }
     public PaymentStatus getStatus() { return status; }

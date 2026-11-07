@@ -25,22 +25,28 @@ public class PaymentController {
         this.service = service;
     }
 
-    /** 201 для нового платежа, 200 для повторного запроса с тем же Idempotency-Key. */
+    /**
+     * 201 для нового платежа, 200 для повторного запроса с тем же Idempotency-Key,
+     * 403 если счёт не принадлежит пользователю.
+     */
     @PostMapping
-    public ResponseEntity<PaymentResponse> create(@RequestHeader("Idempotency-Key") String key,
+    public ResponseEntity<PaymentResponse> create(@RequestHeader(UserHeader.NAME) String userId,
+                                                  @RequestHeader("Idempotency-Key") String key,
                                                   @Valid @RequestBody CreatePaymentRequest request) {
         if (key.isBlank() || key.length() > 64) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Idempotency-Key должен быть непустым и не длиннее 64 символов");
         }
-        PaymentService.Result result = service.create(key, request.accountId(), request.amount(), request.currency());
+        PaymentService.Result result = service.create(userId, key, request.accountId(), request.amount(),
+                request.currency());
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(PaymentResponse.from(result.payment()));
     }
 
+    /** Чужой платёж отдаёт 404, а не 403: так нельзя узнать, существует ли платёж с таким id. */
     @GetMapping("/{id}")
-    public PaymentResponse get(@PathVariable UUID id) {
-        return service.find(id)
+    public PaymentResponse get(@RequestHeader(UserHeader.NAME) String userId, @PathVariable UUID id) {
+        return service.find(id, userId)
                 .map(PaymentResponse::from)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Платёж не найден"));
     }

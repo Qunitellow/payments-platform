@@ -26,6 +26,10 @@ public class Notification {
     @Column(name = "account_id", nullable = false, updatable = false)
     private String accountId;
 
+    /** Владелец счёта. Пусто у уведомлений из событий, отправленных до появления владельцев. */
+    @Column(name = "owner_id", updatable = false)
+    private String ownerId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, updatable = false, length = 16)
     private PaymentStatus status;
@@ -39,9 +43,10 @@ public class Notification {
     protected Notification() {
     }
 
-    public Notification(UUID paymentId, String accountId, PaymentStatus status, String message) {
+    public Notification(UUID paymentId, String ownerId, String accountId, PaymentStatus status, String message) {
         this.id = UUID.randomUUID();
         this.paymentId = paymentId;
+        this.ownerId = ownerId;
         this.accountId = accountId;
         this.status = status;
         this.message = message;
@@ -51,6 +56,7 @@ public class Notification {
     public UUID getId() { return id; }
     public UUID getPaymentId() { return paymentId; }
     public String getAccountId() { return accountId; }
+    public String getOwnerId() { return ownerId; }
     public PaymentStatus getStatus() { return status; }
     public String getMessage() { return message; }
     public Instant getCreatedAt() { return createdAt; }

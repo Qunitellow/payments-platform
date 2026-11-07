@@ -10,6 +10,7 @@ import ru.nick.payments.common.PaymentCompletedEvent;
 import ru.nick.payments.common.PaymentCreatedEvent;
 import ru.nick.payments.common.PaymentStatus;
 import ru.nick.payments.common.Topics;
+import ru.nick.payments.payment.domain.AccountRepository;
 import ru.nick.payments.payment.domain.Payment;
 import ru.nick.payments.payment.domain.PaymentRepository;
 import ru.nick.payments.payment.outbox.OutboxService;
@@ -33,22 +34,30 @@ public class PaymentService {
     }
 
     private final PaymentRepository repository;
+    private final AccountRepository accounts;
     private final OutboxService outbox;
     private final TransactionTemplate tx;
 
-    public PaymentService(PaymentRepository repository, OutboxService outbox, PlatformTransactionManager txManager) {
+    public PaymentService(PaymentRepository repository, AccountRepository accounts, OutboxService outbox,
+                          PlatformTransactionManager txManager) {
         this.repository = repository;
+        this.accounts = accounts;
         this.outbox = outbox;
         this.tx = new TransactionTemplate(txManager);
     }
 
     /**
      * Создаёт платёж или возвращает ранее созданный по тому же Idempotency-Key.
+     * Сначала проверяется, что счёт принадлежит пользователю: это авторизация (что можно делать),
+     * а аутентификацию (кто это) уже выполнил шлюз по JWT.
      * Платёж и событие payments.created сохраняются в одной транзакции (outbox).
      * Гонку двух одинаковых запросов решает уникальный индекс в БД: проигравший
      * ловит нарушение ограничения и читает запись победителя в новой транзакции.
      */
-    public Result create(String key, String accountId, BigDecimal amount, String currency) {
+    public Result create(String ownerId, String key, String accountId, BigDecimal amount, String currency) {
+        if (!Boolean.TRUE.equals(tx.execute(s -> accounts.existsByIdAndOwnerId(accountId, ownerId)))) {
+            throw new AccountAccessDeniedException(accountId);
+        }
         BigDecimal normalized = amount.setScale(2, RoundingMode.UNNECESSARY);
         String fingerprint = fingerprint(accountId, normalized, currency);
 
@@ -59,7 +68,7 @@ public class PaymentService {
         try {
             Payment saved = tx.execute(s -> {
                 Payment payment = repository.saveAndFlush(
-                        new Payment(key, fingerprint, accountId, normalized, currency));
+                        new Payment(key, fingerprint, ownerId, accountId, normalized, currency));
                 outbox.enqueue(Topics.PAYMENTS_CREATED, payment.getAccountId(),
                         new PaymentCreatedEvent(UUID.randomUUID(), payment.getId(), payment.getAccountId(),
                                 payment.getAmount(), payment.getCurrency(), payment.getCreatedAt()));
@@ -90,13 +99,14 @@ public class PaymentService {
             if (payment.complete(decision)) {
                 outbox.enqueue(Topics.PAYMENTS_COMPLETED, payment.getAccountId(),
                         new PaymentCompletedEvent(UUID.randomUUID(), payment.getId(), payment.getAccountId(),
-                                decision, reason, Instant.now()));
+                                decision, reason, Instant.now(), payment.getOwnerId()));
             }
         });
     }
 
-    public Optional<Payment> find(UUID id) {
-        return repository.findById(id);
+    /** Платёж виден только владельцу. Чужой платёж неотличим от несуществующего. */
+    public Optional<Payment> find(UUID id, String ownerId) {
+        return repository.findById(id).filter(p -> ownerId.equals(p.getOwnerId()));
     }
 
     private Result replay(Payment payment, String fingerprint) {

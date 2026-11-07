@@ -56,6 +56,7 @@ class GatewayTests {
             .withExposedPorts(6379);
 
     static final List<String> DOWNSTREAM_PATHS = new CopyOnWriteArrayList<>();
+    static final List<String> DOWNSTREAM_USERS = new CopyOnWriteArrayList<>();
     static final HttpServer DOWNSTREAM = startDownstream();
 
     @DynamicPropertySource
@@ -83,6 +84,23 @@ class GatewayTests {
     @BeforeEach
     void clean() {
         DOWNSTREAM_PATHS.clear();
+        DOWNSTREAM_USERS.clear();
+    }
+
+    @Test
+    void userFromTokenIsPassedToServiceAndSpoofedHeaderIsReplaced() throws Exception {
+        String token = issueToken("user-real");
+        HttpRequest request = HttpRequest.newBuilder(uri("/accounts"))
+                .header("Authorization", "Bearer " + token)
+                .header("X-User-Id", "user-victim")
+                .GET().build();
+
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(DOWNSTREAM_PATHS).containsExactly("/accounts");
+        // Ровно одно значение, и это пользователь из токена, а не присланный клиентом
+        assertThat(DOWNSTREAM_USERS).containsExactly("[user-real]");
     }
 
     @Test
@@ -182,6 +200,7 @@ class GatewayTests {
             HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.createContext("/", exchange -> {
                 DOWNSTREAM_PATHS.add(exchange.getRequestURI().getPath());
+                DOWNSTREAM_USERS.add(String.valueOf(exchange.getRequestHeaders().get("X-User-Id")));
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);

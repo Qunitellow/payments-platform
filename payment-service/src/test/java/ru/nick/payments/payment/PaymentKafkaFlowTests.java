@@ -12,6 +12,8 @@ import ru.nick.payments.common.EventJson;
 import ru.nick.payments.common.PaymentCheckedEvent;
 import ru.nick.payments.common.PaymentStatus;
 import ru.nick.payments.common.Topics;
+import ru.nick.payments.payment.domain.Account;
+import ru.nick.payments.payment.domain.AccountRepository;
 import ru.nick.payments.payment.domain.Payment;
 import ru.nick.payments.payment.domain.PaymentRepository;
 import ru.nick.payments.payment.outbox.OutboxEvent;
@@ -61,10 +63,15 @@ class PaymentKafkaFlowTests {
     @Autowired
     OutboxEventRepository outbox;
 
-    // Уникальные счета на запуск: в общей тестовой базе могут остаться события других тестов
-    static final String ACC_1 = "acc-" + UUID.randomUUID();
-    static final String ACC_2 = "acc-" + UUID.randomUUID();
-    static final String ACC_3 = "acc-" + UUID.randomUUID();
+    @Autowired
+    AccountRepository accounts;
+
+    static final String USER = "user-" + UUID.randomUUID();
+
+    // Новые счета на каждый тест: в общей тестовой базе могут остаться события других тестов
+    String ACC_1;
+    String ACC_2;
+    String ACC_3;
 
     final HttpClient http = HttpClient.newHttpClient();
 
@@ -72,6 +79,9 @@ class PaymentKafkaFlowTests {
     void clean() {
         outbox.deleteAll();
         payments.deleteAll();
+        ACC_1 = accounts.save(Account.openFor(USER)).getId();
+        ACC_2 = accounts.save(Account.openFor(USER)).getId();
+        ACC_3 = "acc-" + UUID.randomUUID();
     }
 
     @Test
@@ -103,7 +113,8 @@ class PaymentKafkaFlowTests {
                             .isEqualTo(PaymentStatus.APPROVED));
             List<ConsumerRecord<String, String>> completed = kafka.awaitByKey(ACC_2, 1, Duration.ofSeconds(20));
             assertThat(completed).hasSize(1);
-            assertThat(completed.get(0).value()).contains(payment.getId().toString()).contains("APPROVED");
+            assertThat(completed.get(0).value()).contains(payment.getId().toString()).contains("APPROVED")
+                    .contains("\"ownerId\":\"" + USER + "\"");
 
             // Повторная доставка и противоречивое решение не должны ничего менять
             kafka.send(Topics.PAYMENTS_CHECKED, ACC_2, checked(payment, PaymentStatus.APPROVED));
@@ -153,6 +164,7 @@ class PaymentKafkaFlowTests {
         String body = "{\"accountId\":\"" + accountId + "\",\"amount\":10.00,\"currency\":\"RUB\"}";
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/payments"))
                 .header("Content-Type", "application/json")
+                .header("X-User-Id", USER)
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());

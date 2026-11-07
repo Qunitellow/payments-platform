@@ -45,12 +45,14 @@ public class NotificationService {
             }
             String message = text(event);
             sender.send(event.accountId(), message);
-            repository.saveAndFlush(new Notification(event.paymentId(), event.accountId(), event.status(), message));
+            repository.saveAndFlush(new Notification(event.paymentId(), event.ownerId(), event.accountId(),
+                    event.status(), message));
         });
     }
 
-    public Optional<Notification> findByPayment(UUID paymentId) {
-        return repository.findByPaymentId(paymentId);
+    /** Уведомление видно только владельцу счёта. Чужое неотличимо от несуществующего. */
+    public Optional<Notification> findByPayment(UUID paymentId, String ownerId) {
+        return repository.findByPaymentId(paymentId).filter(n -> ownerId.equals(n.getOwnerId()));
     }
 
     private static String text(PaymentCompletedEvent event) {

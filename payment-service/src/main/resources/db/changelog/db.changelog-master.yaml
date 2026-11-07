@@ -5,3 +5,5 @@ databaseChangeLog:
       file: db/changelog/002-create-outbox.yaml
   - include:
       file: db/changelog/003-outbox-indexes.yaml
+  - include:
+      file: db/changelog/004-accounts-and-owners.yaml

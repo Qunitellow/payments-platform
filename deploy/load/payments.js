@@ -74,10 +74,15 @@ export default function () {
     const auth = { Authorization: `Bearer ${token}` };
 
     // Сквозной номер итерации по всему тесту (__ITER считается отдельно в каждом VU).
-    // Новый счёт на каждую итерацию: правило VELOCITY не срабатывает. Каждый 20-й платёж крупный
+    // Новый счёт на каждую итерацию: правило VELOCITY не срабатывает. Платить можно только со своего
+    // счёта, поэтому счёт открывается от имени того же пользователя. Каждый 20-й платёж крупный
     // и отклоняется правилом NEW_ACCOUNT_LIMIT
     const n = exec.scenario.iterationInTest;
-    const account = `acc-k6-${exec.scenario.startTime}-${n}`;
+    const opened = http.post(`${BASE_URL}/accounts`, null, { headers: auth, tags: { name: 'account' } });
+    if (!check(opened, { 'счёт открыт (201)': (r) => r.status === 201 })) {
+        return;
+    }
+    const account = opened.json('id');
     const amount = n % 20 === 19 ? 600000 : 100 + (n % 50);
     const started = Date.now();
 

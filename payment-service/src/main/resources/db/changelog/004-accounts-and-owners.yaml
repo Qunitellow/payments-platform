@@ -1,0 +1,40 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-accounts-and-owners
+      author: nick
+      comment: >
+        Счета и их владельцы: платить можно только со своего счёта. Владелец записывается и в платёж,
+        чтобы проверять доступ к платежу без обращения к счетам. У платежей, созданных до этой миграции,
+        владельца нет, и через API они никому не видны.
+      changes:
+        - createTable:
+            tableName: accounts
+            columns:
+              - column:
+                  name: id
+                  type: varchar(64)
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: owner_id
+                  type: varchar(128)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamp with time zone
+                  constraints:
+                    nullable: false
+        - createIndex:
+            tableName: accounts
+            indexName: idx_accounts_owner
+            columns:
+              - column:
+                  name: owner_id
+        - addColumn:
+            tableName: payments
+            columns:
+              - column:
+                  name: owner_id
+                  type: varchar(128)

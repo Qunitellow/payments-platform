@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import ru.nick.payments.common.Topics;
+import ru.nick.payments.payment.domain.Account;
+import ru.nick.payments.payment.domain.AccountRepository;
 import ru.nick.payments.payment.service.PaymentService;
 
 import java.math.BigDecimal;
@@ -40,11 +42,15 @@ class OutboxWakeUpTests {
     @Autowired
     PaymentService payments;
 
+    @Autowired
+    AccountRepository accounts;
+
     @Test
     void eventIsPublishedRightAfterCommitWithoutWaitingForPoll() {
-        String account = "acc-wake-" + UUID.randomUUID();
+        String user = "user-" + UUID.randomUUID();
+        String account = accounts.save(Account.openFor(user)).getId();
         try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CREATED)) {
-            payments.create(UUID.randomUUID().toString(), account, new BigDecimal("10.00"), "RUB");
+            payments.create(user, UUID.randomUUID().toString(), account, new BigDecimal("10.00"), "RUB");
 
             List<ConsumerRecord<String, String>> records = kafka.awaitByKey(account, 1, Duration.ofSeconds(5));
 

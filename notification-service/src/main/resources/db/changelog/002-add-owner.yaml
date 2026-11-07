@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-add-owner
+      author: nick
+      comment: Владелец счёта из события payments.completed, уведомление видно только ему
+      changes:
+        - addColumn:
+            tableName: notifications
+            columns:
+              - column:
+                  name: owner_id
+                  type: varchar(128)

@@ -16,6 +16,10 @@ import ru.nick.payments.notification.domain.Notification;
 import ru.nick.payments.notification.domain.NotificationRepository;
 import ru.nick.payments.notification.service.NotificationSender;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,7 +39,7 @@ import static org.mockito.Mockito.verify;
  * Приём payments.completed: журнал уведомлений, идемпотентность, повторы и DLT.
  * Брокер встроенный, с выключенным автосозданием топиков, как в compose. БД: настоящий PostgreSQL.
  */
-@SpringBootTest(properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.datasource.url=jdbc:tc:postgresql:17:///notification",
         "spring.datasource.username=test",
         "spring.datasource.password=test",
@@ -61,6 +65,34 @@ class NotificationFlowTests {
 
     @MockitoSpyBean
     NotificationSender sender;
+
+    @Value("${local.server.port}")
+    int port;
+
+    final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void onlyOwnerCanReadNotification() throws Exception {
+        String account = account();
+        PaymentCompletedEvent event = completed(account, PaymentStatus.APPROVED, "OK");
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_COMPLETED_DLT)) {
+            kafka.send(Topics.PAYMENTS_COMPLETED, account, EventJson.write(event));
+            awaitNotification(event.paymentId());
+        }
+        String path = "/notifications/" + event.paymentId();
+
+        assertThat(get(path, event.ownerId()).statusCode()).isEqualTo(200);
+        assertThat(get(path, "user-" + UUID.randomUUID()).statusCode()).isEqualTo(404);
+        assertThat(get(path, null).statusCode()).isEqualTo(401);
+    }
+
+    private HttpResponse<String> get(String path, String userId) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET();
+        if (userId != null) {
+            request.header("X-User-Id", userId);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
 
     @Test
     void recordsNotificationForApprovedAndRejectedPayments() throws Exception {
@@ -168,7 +200,8 @@ class NotificationFlowTests {
     }
 
     private static PaymentCompletedEvent completed(String account, PaymentStatus status, String reason) {
-        return new PaymentCompletedEvent(UUID.randomUUID(), UUID.randomUUID(), account, status, reason, Instant.now());
+        return new PaymentCompletedEvent(UUID.randomUUID(), UUID.randomUUID(), account, status, reason, Instant.now(),
+                "owner-of-" + account);
     }
 
     private static String account() {
