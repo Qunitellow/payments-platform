@@ -18,7 +18,9 @@ common (имена топиков, статусы), api-gateway :8080, payment-s
 - Этап 2 (outbox, Kafka, fraud-service): готов. `mvn -B verify` зелёный (21 тест), поток проверен вручную на compose: одобрение, отказ по `NEW_ACCOUNT_LIMIT` и `VELOCITY`.
 - Этап 3 (notification-service, повторы, DLT): готов. `mvn -B verify` зелёный (27 тестов), поток до уведомления и попадание битого сообщения в DLT проверены вручную на compose.
 - Этап 4 (шлюз, JWT, лимиты в Redis, метрики, Prometheus, Grafana): готов. `mvn -B verify` зелёный (32 теста); вручную проверены поток через шлюз, 401 и 429, дашборд Grafana и срабатывание алерта на DLT.
-- Следующий: этап 5 (Kubernetes в kind, k6, JFR, README и схема).
+- Этап 5 (kind, k6, JFR, README и схема): готов. Стенд `pwsh deploy/kind/up.ps1` (шлюз :18080), нагрузка `deploy/load/payments.js`, результаты и найденные узкие места в README («Нагрузка»). По итогам нагрузки: пакетная отправка outbox и `spring.kafka.listener.concurrency: 3`.
+- Все этапы плана (0–5) выполнены. Дальнейшие улучшения только по запросу владельца.
+- На машине владельца задан HTTP(S)_PROXY на 127.0.0.1:10809; `up.ps1` не передаёт этот прокси в kind и грузит образы с хоста.
 - Шлюз: Spring Cloud 2025.1.4 (Gateway 5.0, WebFlux). JWT HS256, dev-токены `POST /auth/token` только с профилем `local`. Маршруты и лимиты в `api-gateway/.../routing/RoutesConfig`.
 - Мониторинг в compose: Prometheus :9090 (`deploy/compose/prometheus`, сервисы скрейпятся с `host.docker.internal`), Grafana :3000 (дашборд в `deploy/compose/grafana/dashboards`).
 - На Windows `mvn verify` падает на repackage, если jar сервиса запущен: перед сборкой останавливать запущенные jar.

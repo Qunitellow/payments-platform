@@ -1,0 +1,10 @@
+# Локальный кластер из одного узла. Шлюз (NodePort 30080) доступен с хоста на localhost:18080,
+# чтобы не пересекаться с локальным запуском сервисов на 8080.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 18080
+        protocol: TCP

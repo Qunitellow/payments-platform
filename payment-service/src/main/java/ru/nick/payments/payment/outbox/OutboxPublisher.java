@@ -9,12 +9,23 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Периодически отправляет события из outbox в Kafka.
+ * <p>
  * Гарантия доставки: как минимум один раз. Если сервис упадёт после отправки, но до фиксации
  * published_at, событие уйдёт повторно, поэтому потребители обязаны быть идемпотентными.
+ * <p>
+ * События пачки отправляются в Kafka все сразу, а подтверждения ждём одним ожиданием на всю пачку.
+ * Раньше каждое событие ждало своё подтверждение (acks=all), и публикатор упирался примерно
+ * в 60 событий в секунду (нагрузочный тест, этап 5). Порядок в партиции сохраняется: при acks=all
+ * продюсер по умолчанию идемпотентный и не переставляет сообщения даже при повторах.
+ * Если пачка была полной, следующая берётся сразу, без паузы.
  */
 @Component
 @ConditionalOnProperty(name = "app.outbox.publisher.enabled", havingValue = "true", matchIfMissing = true)
@@ -22,6 +33,7 @@ public class OutboxPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
     private static final int BATCH_SIZE = 100;
+    private static final long SEND_TIMEOUT_SECONDS = 10;
 
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafka;
@@ -37,25 +49,33 @@ public class OutboxPublisher {
     @Scheduled(fixedDelayString = "${app.outbox.poll-interval-ms:500}")
     public void publishPending() {
         try {
-            tx.executeWithoutResult(status -> {
-                for (OutboxEvent event : repository.lockNextBatch(BATCH_SIZE)) {
-                    send(event);
-                    event.markPublished();
-                }
-            });
+            Integer published;
+            do {
+                published = tx.execute(status -> publishBatch());
+            } while (published != null && published == BATCH_SIZE);
         } catch (RuntimeException e) {
             log.warn("Не удалось опубликовать события из outbox, повторим на следующем цикле: {}", e.toString());
         }
     }
 
-    private void send(OutboxEvent event) {
+    /** Отправляет пачку и помечает её опубликованной. Любая ошибка откатывает транзакцию: пачка уйдёт повторно. */
+    private int publishBatch() {
+        List<OutboxEvent> batch = repository.lockNextBatch(BATCH_SIZE);
+        if (batch.isEmpty()) {
+            return 0;
+        }
+        CompletableFuture<?>[] sends = batch.stream()
+                .map(event -> kafka.send(event.getTopic(), event.getMessageKey(), event.getPayload()))
+                .toArray(CompletableFuture[]::new);
         try {
-            kafka.send(event.getTopic(), event.getMessageKey(), event.getPayload()).get(10, TimeUnit.SECONDS);
+            CompletableFuture.allOf(sends).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
-        } catch (Exception e) {
-            throw new IllegalStateException("Отправка в Kafka не удалась: " + event.getTopic(), e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new IllegalStateException("Отправка пачки outbox в Kafka не удалась", e);
         }
+        batch.forEach(OutboxEvent::markPublished);
+        return batch.size();
     }
 }

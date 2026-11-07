@@ -9,6 +9,9 @@ spring:
     password: payments
   kafka:
     bootstrap-servers: localhost:9092
+    listener:
+      # Поток на партицию (Topics.PARTITIONS = 3). Порядок внутри партиции, то есть по счёту, сохраняется
+      concurrency: 3
     consumer:
       group-id: payment-service
       auto-offset-reset: earliest

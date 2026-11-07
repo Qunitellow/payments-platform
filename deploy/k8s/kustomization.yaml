@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: payments
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - kafka.yaml
+  - redis.yaml
+  - payment-service.yaml
+  - fraud-service.yaml
+  - notification-service.yaml
+  - api-gateway.yaml
+
+# Учебные секреты прямо в репозитории, как и в compose. В реальном кластере их кладут
+# через External Secrets / Sealed Secrets / Vault, а не в git.
+secretGenerator:
+  - name: payments-secrets
+    literals:
+      - POSTGRES_PASSWORD=payments
+      - JWT_SECRET=local-dev-secret-change-me-32-bytes-min
+
+generatorOptions:
+  labels:
+    app.kubernetes.io/part-of: payments-platform
