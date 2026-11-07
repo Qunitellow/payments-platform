@@ -48,6 +48,14 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  # Трейсы: сервисы шлют спаны по OTLP (HTTP, 4318), интерфейс Jaeger на 16686
+  jaeger:
+    image: jaegertracing/jaeger:2.9.0
+    ports: ["16686:16686", "4318:4318"]
+    environment:
+      # По умолчанию приёмники OTLP слушают только localhost внутри контейнера
+      JAEGER_LISTEN_HOST: 0.0.0.0
+
   grafana:
     image: grafana/grafana:12.1.0
     ports: ["3000:3000"]

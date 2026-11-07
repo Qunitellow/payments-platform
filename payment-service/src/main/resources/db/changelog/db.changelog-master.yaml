@@ -7,3 +7,5 @@ databaseChangeLog:
       file: db/changelog/003-outbox-indexes.yaml
   - include:
       file: db/changelog/004-accounts-and-owners.yaml
+  - include:
+      file: db/changelog/005-outbox-trace-parent.yaml

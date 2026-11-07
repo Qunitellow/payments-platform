@@ -49,14 +49,16 @@ public class OutboxPublisher {
     private final KafkaTemplate<String, String> kafka;
     private final TransactionTemplate tx;
     private final TaskScheduler scheduler;
+    private final OutboxTracing tracing;
     private final AtomicBoolean wakeUpScheduled = new AtomicBoolean();
 
     public OutboxPublisher(OutboxEventRepository repository, KafkaTemplate<String, String> kafka,
-                           PlatformTransactionManager txManager, TaskScheduler scheduler) {
+                           PlatformTransactionManager txManager, TaskScheduler scheduler, OutboxTracing tracing) {
         this.repository = repository;
         this.kafka = kafka;
         this.tx = new TransactionTemplate(txManager);
         this.scheduler = scheduler;
+        this.tracing = tracing;
     }
 
     /**
@@ -95,8 +97,10 @@ public class OutboxPublisher {
         if (batch.isEmpty()) {
             return 0;
         }
+        // Каждое событие уходит в трейсе запроса, который его создал (traceparent сохранён в outbox)
         CompletableFuture<?>[] sends = batch.stream()
-                .map(event -> kafka.send(event.getTopic(), event.getMessageKey(), event.getPayload()))
+                .map(event -> tracing.inTrace(event.getTraceParent(), "outbox publish " + event.getTopic(),
+                        () -> kafka.send(event.getTopic(), event.getMessageKey(), event.getPayload())))
                 .toArray(CompletableFuture[]::new);
         try {
             CompletableFuture.allOf(sends).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);

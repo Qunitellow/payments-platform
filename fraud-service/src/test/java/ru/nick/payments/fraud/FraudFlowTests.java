@@ -4,6 +4,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -20,6 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,9 +32,13 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.datasource.username=test",
         "spring.datasource.password=test",
         "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+                "management.tracing.export.otlp.enabled=false",
         "app.kafka.retry.initial-interval-ms=100",
         "app.kafka.retry.max-interval-ms=200"
 })
+// Boot в тестах выключает экспорт спанов, а вместе с ним и пропагацию контекста.
+// Включаем трейсинг, но отключаем только OTLP-экспортёр: контекст передаётся, спаны никуда не уходят
+@AutoConfigureTracing
 @EmbeddedKafka(
         partitions = Topics.PARTITIONS,
         topics = Topics.PAYMENTS_CREATED,
@@ -106,6 +112,21 @@ class FraudFlowTests {
             assertThat(results.get(1).decision()).isEqualTo(results.get(0).decision());
             assertThat(decisions.findAll().stream()
                     .filter(d -> d.getPaymentId().equals(event.paymentId()))).hasSize(1);
+        }
+    }
+
+    @Test
+    void decisionContinuesTraceOfIncomingEvent() throws Exception {
+        String traceId = "0af7651916cd43dd8448eb211c80319c";
+        String account = account();
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CHECKED)) {
+            kafka.send(Topics.PAYMENTS_CREATED, account, created(account, "100.00").json(),
+                    Map.of("traceparent", "00-" + traceId + "-b7ad6b7169203331-01"));
+
+            List<ConsumerRecord<String, String>> checked = kafka.awaitByKey(account, 1, WAIT);
+
+            assertThat(checked).hasSize(1);
+            assertThat(KafkaTestClient.traceIdOf(checked.get(0))).isEqualTo(traceId);
         }
     }
 

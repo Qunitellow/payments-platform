@@ -16,6 +16,7 @@ import ru.nick.payments.payment.outbox.OutboxCleaner;
 import ru.nick.payments.payment.outbox.OutboxEvent;
 import ru.nick.payments.payment.outbox.OutboxEventRepository;
 import ru.nick.payments.payment.outbox.OutboxPublisher;
+import ru.nick.payments.payment.outbox.OutboxTracing;
 
 import java.time.Duration;
 import java.util.List;
@@ -65,6 +66,9 @@ class OutboxPublisherConcurrencyTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    OutboxTracing tracing;
 
     @Test
     void twoPublishersSendEveryEventExactlyOnce() throws Exception {
@@ -120,7 +124,7 @@ class OutboxPublisherConcurrencyTests {
     private OutboxPublisher publisher() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.initialize();
-        return new OutboxPublisher(outbox, kafka, txManager, scheduler);
+        return new OutboxPublisher(outbox, kafka, txManager, scheduler, tracing);
     }
 
     private static void await(CountDownLatch latch) {

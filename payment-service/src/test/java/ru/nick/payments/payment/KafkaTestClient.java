@@ -9,6 +9,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,7 +38,19 @@ final class KafkaTestClient implements AutoCloseable {
     }
 
     void send(String topic, String key, String value) throws Exception {
-        producer.send(new ProducerRecord<>(topic, key, value)).get(10, TimeUnit.SECONDS);
+        send(topic, key, value, Map.of());
+    }
+
+    void send(String topic, String key, String value, Map<String, String> headers) throws Exception {
+        ProducerRecord<String, String> record = new ProducerRecord<>(topic, key, value);
+        headers.forEach((name, header) -> record.headers().add(name, header.getBytes(StandardCharsets.UTF_8)));
+        producer.send(record).get(10, TimeUnit.SECONDS);
+    }
+
+    /** trace id из заголовка traceparent сообщения (формат W3C: 00-traceId-spanId-флаги). */
+    static String traceIdOf(ConsumerRecord<String, String> record) {
+        var header = record.headers().lastHeader("traceparent");
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8).split("-")[1];
     }
 
     /** Ждёт, пока в топике появится нужное число сообщений с данным ключом. */

@@ -44,6 +44,9 @@ spec:
               value: kafka:9092
             - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
               value: "true"
+            # Jaeger в кластер не входит: спаны не экспортируем, но контекст трейса между сервисами передаём
+            - name: MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED
+              value: "false"
           startupProbe:
             httpGet:
               path: /actuator/health/liveness

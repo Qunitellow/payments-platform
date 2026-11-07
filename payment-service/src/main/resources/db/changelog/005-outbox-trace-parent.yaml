@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-outbox-trace-parent
+      author: nick
+      comment: >
+        Контекст трейса (W3C traceparent) запроса, в котором событие попало в outbox. Публикатор
+        отправляет событие позже из своего потока; без сохранённого контекста трейс обрывался бы на outbox.
+      changes:
+        - addColumn:
+            tableName: outbox_events
+            columns:
+              - column:
+                  name: trace_parent
+                  type: varchar(64)

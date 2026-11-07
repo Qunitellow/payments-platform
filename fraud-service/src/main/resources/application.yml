@@ -13,7 +13,12 @@ spring:
     open-in-view: false
   kafka:
     bootstrap-servers: localhost:9092
+    template:
+      # Контекст трейса в заголовках отправляемых сообщений (traceparent)
+      observation-enabled: true
     listener:
+      # Продолжать трейс из заголовков принятых сообщений
+      observation-enabled: true
       # Поток на партицию (Topics.PARTITIONS = 3). Порядок внутри партиции, то есть по счёту, сохраняется
       concurrency: 3
     consumer:
@@ -22,6 +27,21 @@ spring:
     producer:
       acks: all
 management:
+  tracing:
+    sampling:
+      # Учебный стенд: трейсим каждый запрос. В продакшене доля выборки обычно 1-10 %
+      probability: 1.0
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          # Jaeger из compose принимает OTLP по HTTP
+          endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        # Стартер OpenTelemetry тянет и экспорт метрик по OTLP; метрики собирает Prometheus, этот экспорт не нужен
+        enabled: false
   endpoints:
     web:
       exposure:

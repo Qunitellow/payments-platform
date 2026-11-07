@@ -73,6 +73,7 @@ Compose поднимает PostgreSQL 17 (базы payment, fraud, notification)
 | notification-service | http://localhost:8083 |
 | Prometheus (цели, алерты) | http://localhost:9090 |
 | Grafana, дашборд «Payments platform» | http://localhost:3000 |
+| Jaeger, трейсы | http://localhost:16686 |
 
 ## Платёж через шлюз
 
@@ -110,6 +111,25 @@ Invoke-RestMethod http://localhost:8080/notifications/$($p.id) -Headers $auth
 | `outbox_pending` | payment-service | события outbox, ещё не отправленные в Kafka |
 
 Алерты (`deploy/compose/prometheus/alerts.yml`): сообщения в DLT, лаг потребителя больше 100, outbox больше 100, сервис не отвечает, 5xx на шлюзе. Alertmanager не подключён, сработавшие алерты видны на вкладке Alerts в Prometheus.
+
+## Трейсинг
+
+Каждый платёж прослеживается одним трейсом через все сервисы: Micrometer Tracing с OpenTelemetry (`spring-boot-starter-opentelemetry`), экспорт по OTLP в Jaeger из compose. Контекст передаётся в заголовке W3C `traceparent`: по HTTP через шлюз и в заголовках сообщений Kafka (observation у `KafkaTemplate` и слушателей). В логах рядом с каждой строкой стоят traceId и spanId.
+
+Пример трейса одного платежа из Jaeger (16 спанов):
+
+```
+api-gateway          http post                          JWT, лимит в Redis (evalsha), проксирование
+payment-service      http post /payments                платёж и событие в outbox
+payment-service      outbox publish payments.created    публикатор продолжает трейс запроса
+fraud-service        payments.created process           правила антифрода
+fraud-service        payments.checked send
+payment-service      payments.checked process           решение применено, событие в outbox
+payment-service      outbox publish payments.completed
+notification-service payments.completed process         уведомление
+```
+
+**Трейс через outbox.** Событие отправляет публикатор позже и из своего потока, где контекста HTTP-запроса уже нет: без доработки трейс обрывался бы на outbox. Поэтому при записи события в `outbox_events.trace_parent` сохраняется текущий `traceparent`, а публикатор отправляет событие внутри спана-продолжения этого трейса (`OutboxTracing`). Автотесты проверяют, что trace id из HTTP-запроса доходит до `payments.created`, из `payments.checked` до `payments.completed`, из `payments.created` в fraud-service до `payments.checked`, и что шлюз передаёт сервису свой спан в том же трейсе.
 
 ## Нагрузка
 
@@ -167,5 +187,7 @@ JFR заодно показал, что в контейнере с лимито�
 - **Образы загружаются в kind архивом под архитектуру узла** (`docker save --platform` + `kind load image-archive`). Обычный `kind load docker-image` падает на многоплатформенных образах в хранилище containerd Docker Desktop. Заодно узлу не нужен доступ к Docker Hub, а прокси хоста на `127.0.0.1` в узел не передаётся.
 - **Несколько экземпляров публикатора не гарантируют строгий порядок событий одного счёта между пачками.** `FOR UPDATE SKIP LOCKED` отдаёт экземплярам разные строки, и пачка одного может уйти раньше пачки другого. Здесь это допустимо: события одного платежа разнесены во времени решением антифрода, а правило VELOCITY считает операции по времени в БД. Если нужен строгий порядок по ключу, outbox читают по партициям или заменяют публикатор на CDC (Debezium), который читает журнал БД по порядку.
 - **Очистка outbox без распределённой блокировки.** Удаление идемпотентно, несколько экземпляров могут чистить одновременно. ShedLock понадобился бы, если бы задача была дорогой или неидемпотентной.
+- **Трейсинг: выборка 100 %**, удобно для учебного стенда. В продакшене обычно 1–10 % или tail sampling в OpenTelemetry Collector, который сохраняет медленные и ошибочные трейсы целиком. В kind Jaeger не входит: экспорт спанов там выключен (`MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED=false`), а контекст между сервисами передаётся. Стартер OpenTelemetry заодно включает экспорт метрик по OTLP; он выключен (`management.otlp.metrics.export.enabled=false`), потому что метрики собирает Prometheus.
+- **Подводный камень Boot 4: без экспорта нет и пропагации.** Настройка пропагаторов помечена `@ConditionalOnEnabledTracingExport`, поэтому `management.tracing.export.enabled=false` (Boot ставит его и в тестах по умолчанию) делает пропагатор пустым: `traceparent` не читается и не пишется. Выключать нужно только конкретный экспортёр (`management.tracing.export.otlp.enabled=false`), а в тестах включать трейсинг аннотацией `@AutoConfigureTracing`. На это ушла заметная часть отладки: сначала казалось, что не работает шлюз.
 - **Нагрузка с опросом статуса создаёт больше запросов, чем платежей:** при 200 платежах/с через шлюз идёт около 800 запросов/с. Поэтому есть отдельный прогон без опроса (`POLL=0`) для пропускной способности приёма. В реальной системе клиент узнавал бы итог через вебхук или уведомление, а не опросом.
 - **Лаг потребителей берётся из `records_lag_max` клиента Kafka**, то есть максимум по партициям одного потребителя. Метрик лага с разбивкой по топикам и партициям в выдаче сервисов нет, а для дашборда и алерта хватает максимума. Точный лаг consumer group снаружи даёт kafka-exporter, но это ещё один контейнер.

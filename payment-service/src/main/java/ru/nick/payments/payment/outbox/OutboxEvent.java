@@ -31,14 +31,23 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    /** W3C traceparent запроса, в котором событие создано. Пусто, если трейсинга не было. */
+    @Column(name = "trace_parent", updatable = false, length = 64)
+    private String traceParent;
+
     protected OutboxEvent() {
     }
 
     public OutboxEvent(String topic, String messageKey, String payload) {
+        this(topic, messageKey, payload, null);
+    }
+
+    public OutboxEvent(String topic, String messageKey, String payload, String traceParent) {
         this.id = UUID.randomUUID();
         this.topic = topic;
         this.messageKey = messageKey;
         this.payload = payload;
+        this.traceParent = traceParent;
         this.createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
@@ -52,4 +61,5 @@ public class OutboxEvent {
     public String getPayload() { return payload; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getPublishedAt() { return publishedAt; }
+    public String getTraceParent() { return traceParent; }
 }

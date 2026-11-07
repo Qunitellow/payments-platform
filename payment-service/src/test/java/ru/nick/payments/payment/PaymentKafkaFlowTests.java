@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -27,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,10 +42,14 @@ import static org.awaitility.Awaitility.await;
                 "spring.datasource.username=test",
                 "spring.datasource.password=test",
                 "spring.datasource.driver-class-name=org.testcontainers.jdbc.ContainerDatabaseDriver",
+                "management.tracing.export.otlp.enabled=false",
                 "app.outbox.poll-interval-ms=100",
                 "app.kafka.retry.initial-interval-ms=100",
                 "app.kafka.retry.max-interval-ms=200"
         })
+// Boot в тестах выключает экспорт спанов, а вместе с ним и пропагацию контекста.
+// Включаем трейсинг, но отключаем только OTLP-экспортёр: контекст передаётся, спаны никуда не уходят
+@AutoConfigureTracing
 @EmbeddedKafka(
         partitions = Topics.PARTITIONS,
         topics = Topics.PAYMENTS_CHECKED,
@@ -128,6 +134,38 @@ class PaymentKafkaFlowTests {
         }
     }
 
+    // --- Трейсинг: контекст запроса доходит до сообщений, несмотря на outbox ---
+
+    static final String TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
+    static final String TRACEPARENT = "00-" + TRACE_ID + "-00f067aa0ba902b7-01";
+
+    @Test
+    void traceFromHttpRequestContinuesInCreatedEventThroughOutbox() throws Exception {
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CREATED)) {
+            assertThat(createPayment(ACC_1, TRACEPARENT).statusCode()).isEqualTo(201);
+
+            List<ConsumerRecord<String, String>> records = kafka.awaitByKey(ACC_1, 1, Duration.ofSeconds(20));
+
+            assertThat(records).hasSize(1);
+            assertThat(KafkaTestClient.traceIdOf(records.get(0))).isEqualTo(TRACE_ID);
+        }
+    }
+
+    @Test
+    void traceFromDecisionContinuesInCompletedEventThroughOutbox() throws Exception {
+        try (KafkaTestClient kafka = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_COMPLETED)) {
+            createPayment(ACC_2);
+            Payment payment = paymentOf(ACC_2);
+
+            kafka.send(Topics.PAYMENTS_CHECKED, ACC_2, checked(payment, PaymentStatus.APPROVED),
+                    Map.of("traceparent", TRACEPARENT));
+
+            List<ConsumerRecord<String, String>> completed = kafka.awaitByKey(ACC_2, 1, Duration.ofSeconds(20));
+            assertThat(completed).hasSize(1);
+            assertThat(KafkaTestClient.traceIdOf(completed.get(0))).isEqualTo(TRACE_ID);
+        }
+    }
+
     @Test
     void malformedDecisionGoesToDlt() throws Exception {
         try (KafkaTestClient dlt = new KafkaTestClient(bootstrapServers, Topics.PAYMENTS_CHECKED_DLT)) {
@@ -161,12 +199,19 @@ class PaymentKafkaFlowTests {
     }
 
     private HttpResponse<String> createPayment(String accountId) throws Exception {
+        return createPayment(accountId, null);
+    }
+
+    private HttpResponse<String> createPayment(String accountId, String traceparent) throws Exception {
         String body = "{\"accountId\":\"" + accountId + "\",\"amount\":10.00,\"currency\":\"RUB\"}";
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/payments"))
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/payments"))
                 .header("Content-Type", "application/json")
                 .header("X-User-Id", USER)
                 .header("Idempotency-Key", UUID.randomUUID().toString())
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        return http.send(request, HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (traceparent != null) {
+            request.header("traceparent", traceparent);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

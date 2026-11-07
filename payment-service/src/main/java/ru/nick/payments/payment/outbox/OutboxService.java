@@ -14,14 +14,16 @@ public class OutboxService {
 
     private final OutboxEventRepository repository;
     private final ApplicationEventPublisher events;
+    private final OutboxTracing tracing;
 
-    public OutboxService(OutboxEventRepository repository, ApplicationEventPublisher events) {
+    public OutboxService(OutboxEventRepository repository, ApplicationEventPublisher events, OutboxTracing tracing) {
         this.repository = repository;
         this.events = events;
+        this.tracing = tracing;
     }
 
     public void enqueue(String topic, String key, Object event) {
-        repository.save(new OutboxEvent(topic, key, EventJson.write(event)));
+        repository.save(new OutboxEvent(topic, key, EventJson.write(event), tracing.currentTraceParent()));
         events.publishEvent(new EventEnqueued());
     }
 }

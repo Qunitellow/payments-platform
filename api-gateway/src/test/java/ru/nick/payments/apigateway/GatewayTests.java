@@ -5,6 +5,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -46,8 +47,12 @@ import static org.assertj.core.api.Assertions.assertThat;
         properties = {
                 "app.auth.dev-tokens.enabled=true",
                 "app.rate-limit.replenish-rate=1",
-                "app.rate-limit.burst-capacity=3"
+                "app.rate-limit.burst-capacity=3",
+                "management.tracing.export.otlp.enabled=false"
         })
+// Boot в тестах выключает экспорт спанов, а вместе с ним и пропагацию контекста.
+// Включаем трейсинг, но отключаем только OTLP-экспортёр: контекст передаётся, спаны никуда не уходят
+@AutoConfigureTracing
 @Testcontainers
 class GatewayTests {
 
@@ -57,6 +62,7 @@ class GatewayTests {
 
     static final List<String> DOWNSTREAM_PATHS = new CopyOnWriteArrayList<>();
     static final List<String> DOWNSTREAM_USERS = new CopyOnWriteArrayList<>();
+    static final List<String> DOWNSTREAM_TRACEPARENTS = new CopyOnWriteArrayList<>();
     static final HttpServer DOWNSTREAM = startDownstream();
 
     @DynamicPropertySource
@@ -85,6 +91,22 @@ class GatewayTests {
     void clean() {
         DOWNSTREAM_PATHS.clear();
         DOWNSTREAM_USERS.clear();
+        DOWNSTREAM_TRACEPARENTS.clear();
+    }
+
+    @Test
+    void traceOfClientRequestContinuesToService() throws Exception {
+        String traceId = "5b8aa5a2d2c872e8321cf37308d69df2";
+        HttpRequest request = HttpRequest.newBuilder(uri("/payments/1"))
+                .header("Authorization", "Bearer " + issueToken("user-traced"))
+                .header("traceparent", "00-" + traceId + "-051581bf3cb55c13-01")
+                .GET().build();
+
+        assertThat(http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+
+        // Тот же трейс, но новый спан: шлюз добавил свой участок
+        assertThat(DOWNSTREAM_TRACEPARENTS).hasSize(1);
+        assertThat(DOWNSTREAM_TRACEPARENTS.get(0)).contains(traceId).doesNotContain("051581bf3cb55c13");
     }
 
     @Test
@@ -201,6 +223,7 @@ class GatewayTests {
             server.createContext("/", exchange -> {
                 DOWNSTREAM_PATHS.add(exchange.getRequestURI().getPath());
                 DOWNSTREAM_USERS.add(String.valueOf(exchange.getRequestHeaders().get("X-User-Id")));
+                DOWNSTREAM_TRACEPARENTS.add(String.valueOf(exchange.getRequestHeaders().get("traceparent")));
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
