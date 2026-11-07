@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>ru.nick.payments</groupId>
+    <artifactId>payments-platform</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>e2e-tests</artifactId>
+  <name>e2e-tests</name>
+  <description>
+    Сквозные тесты: все сервисы в контейнерах из deploy/docker/Dockerfile, проверка только через шлюз.
+  </description>
+
+  <dependencies>
+    <!--
+      Зависимости на сервисы только задают порядок сборки: тест запускается, когда их jar уже собраны.
+      Код сервисов тесту не нужен (type=pom), он работает с ними как с чёрным ящиком.
+    -->
+    <dependency>
+      <groupId>ru.nick.payments</groupId>
+      <artifactId>api-gateway</artifactId>
+      <version>${project.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>ru.nick.payments</groupId>
+      <artifactId>payment-service</artifactId>
+      <version>${project.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>ru.nick.payments</groupId>
+      <artifactId>fraud-service</artifactId>
+      <version>${project.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>ru.nick.payments</groupId>
+      <artifactId>notification-service</artifactId>
+      <version>${project.version}</version>
+      <type>pom</type>
+      <scope>test</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.awaitility</groupId>
+      <artifactId>awaitility</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
