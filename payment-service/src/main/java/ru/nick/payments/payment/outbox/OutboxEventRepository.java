@@ -22,4 +22,6 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
     List<OutboxEvent> lockNextBatch(@Param("limit") int limit);
+
+    long countByPublishedAtIsNull();
 }

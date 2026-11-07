@@ -1,0 +1,43 @@
+# Правила алертов. Alertmanager не подключён: сработавшие алерты видны в Prometheus (вкладка Alerts)
+groups:
+  - name: payments
+    rules:
+      - alert: MessagesInDeadLetterTopic
+        expr: sum by (job, topic) (increase(kafka_dlt_messages_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: сообщения из {{ $labels.topic }} попадают в DLT"
+          description: "Потребитель не смог обработать сообщения после всех повторов. Разобрать {{ $labels.topic }}.DLT."
+
+      - alert: ConsumerLagGrowing
+        expr: max by (job) (kafka_consumer_fetch_manager_records_lag_max) > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: потребитель отстаёт больше чем на 100 сообщений"
+
+      - alert: OutboxBacklog
+        expr: outbox_pending > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "payment-service: в outbox больше 100 неотправленных событий, Kafka недоступна?"
+
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} не отвечает на сбор метрик"
+
+      - alert: GatewayServerErrors
+        expr: sum(rate(http_server_requests_seconds_count{job="api-gateway", status=~"5.."}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "api-gateway отдаёт 5xx"

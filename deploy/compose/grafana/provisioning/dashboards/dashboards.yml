@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: payments
+    folder: payments-platform
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -17,10 +17,13 @@ common (имена топиков, статусы), api-gateway :8080, payment-s
 - Этап 1 (payment-service: REST, Liquibase, идемпотентность по `Idempotency-Key`): готов, проверен, закоммичен.
 - Этап 2 (outbox, Kafka, fraud-service): готов. `mvn -B verify` зелёный (21 тест), поток проверен вручную на compose: одобрение, отказ по `NEW_ACCOUNT_LIMIT` и `VELOCITY`.
 - Этап 3 (notification-service, повторы, DLT): готов. `mvn -B verify` зелёный (27 тестов), поток до уведомления и попадание битого сообщения в DLT проверены вручную на compose.
-- Следующий: этап 4 (шлюз, JWT, лимиты в Redis, метрики, Prometheus, Grafana), затем этап 5.
+- Этап 4 (шлюз, JWT, лимиты в Redis, метрики, Prometheus, Grafana): готов. `mvn -B verify` зелёный (32 теста); вручную проверены поток через шлюз, 401 и 429, дашборд Grafana и срабатывание алерта на DLT.
+- Следующий: этап 5 (Kubernetes в kind, k6, JFR, README и схема).
+- Шлюз: Spring Cloud 2025.1.4 (Gateway 5.0, WebFlux). JWT HS256, dev-токены `POST /auth/token` только с профилем `local`. Маршруты и лимиты в `api-gateway/.../routing/RoutesConfig`.
+- Мониторинг в compose: Prometheus :9090 (`deploy/compose/prometheus`, сервисы скрейпятся с `host.docker.internal`), Grafana :3000 (дашборд в `deploy/compose/grafana/dashboards`).
+- На Windows `mvn verify` падает на repackage, если jar сервиса запущен: перед сборкой останавливать запущенные jar.
 - Топики создают сами сервисы через `NewTopic` (`Topics.PARTITIONS`), автосоздание на брокере выключено (и во встроенном Kafka в тестах). Новый сервис, который читает или пишет топик, тоже должен его объявить, а потребитель ещё и `<топик>.DLT`.
 - Повторы и DLT: `messaging/KafkaErrorHandlingConfig` в каждом сервисе, настройки `app.kafka.retry`.
-- `payment-service` из IntelliJ на :8081 у владельца может работать на старой сборке; для ручной проверки свежий jar запускали на :8091.
 
 ## Правила
 - Один этап за раз, после каждого зелёного этапа предлагать коммит.

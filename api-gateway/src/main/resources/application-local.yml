@@ -1,0 +1,5 @@
+# Профиль для локальной проверки: --spring.profiles.active=local
+app:
+  auth:
+    dev-tokens:
+      enabled: true
